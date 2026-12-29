@@ -140,7 +140,12 @@ mod tests {
     use super::TtlCache;
     use std::sync::Arc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    fn expire<V>(cache: &TtlCache<&str, V>, key: &str) {
+        // Advance this entry to its deadline without depending on scheduler latency.
+        cache.lock_state().entries.get_mut(key).unwrap().expires_at = Instant::now();
+    }
 
     #[test]
     fn clones_share_entries() {
@@ -155,10 +160,10 @@ mod tests {
 
     #[test]
     fn expires_entries() {
-        let cache = TtlCache::new(1, Duration::from_millis(10));
+        let cache = TtlCache::new(1, Duration::from_secs(60));
         cache.insert("query", "result");
         assert_eq!(cache.get(&"query"), Some("result"));
-        thread::sleep(Duration::from_millis(20));
+        expire(&cache, "query");
         assert_eq!(cache.get(&"query"), None);
         assert_eq!(cache.len(), 0);
     }
@@ -225,12 +230,14 @@ mod tests {
 
     #[test]
     fn expired_entries_are_reclaimed_before_eviction() {
-        let cache = TtlCache::new(1, Duration::from_millis(10));
+        let cache = TtlCache::new(2, Duration::from_secs(60));
+        cache.insert("live", 0);
         cache.insert("old", 1);
-        thread::sleep(Duration::from_millis(20));
+        expire(&cache, "old");
         cache.insert("new", 2);
 
-        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.get(&"live"), Some(0));
         assert_eq!(cache.get(&"old"), None);
         assert_eq!(cache.get(&"new"), Some(2));
     }
